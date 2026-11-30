@@ -1,6 +1,7 @@
 Bolao.SmartRefresh = {
   timer: null,
   running: false,
+  publishedGameKeys: new Set(),
 
   interval(games) {
     if (!games?.length) return 300000;
@@ -53,6 +54,35 @@ Bolao.SmartRefresh = {
     }
   },
 
+  async publishStartedGames(week, manual = false) {
+    if (Bolao.Auth?.user?.role !== 'admin') return;
+    if (!Bolao.Admin || typeof Bolao.Admin.publishLiveData !== 'function') return;
+
+    const games = Bolao.Predictions?.games || [];
+    if (!games.length) return;
+
+    const now = Date.now();
+    const startedGames = games.filter(game => {
+      const startMs = new Date(game.date).getTime();
+      return Number.isFinite(startMs) && now >= startMs;
+    });
+
+    if (!startedGames.length) return;
+
+    const hasUnpublishedStartedGame = startedGames.some(game => {
+      const key = `${BOLAO_CONFIG.season}_${week}_${game.id}`;
+      return !this.publishedGameKeys.has(key);
+    });
+
+    if (!manual && !hasUnpublishedStartedGame) return;
+
+    await Bolao.Admin.publishLiveData(week);
+
+    startedGames.forEach(game => {
+      this.publishedGameKeys.add(`${BOLAO_CONFIG.season}_${week}_${game.id}`);
+    });
+  },
+
   schedule(week) {
     clearTimeout(this.timer);
     this.stopLegacyTimers();
@@ -76,6 +106,12 @@ Bolao.SmartRefresh = {
 
     try {
       await Bolao.Predictions.refreshLive(week, false);
+
+      await this.publishStartedGames(week, manual);
+
+      if (typeof Bolao.Predictions?.refreshLive === 'function') {
+        await Bolao.Predictions.refreshLive(week, false);
+      }
 
       if (Bolao.TDCOddsFallback) {
         clearInterval(Bolao.TDCOddsFallback.timer);
