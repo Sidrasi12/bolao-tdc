@@ -77,30 +77,24 @@ Bolao.Ranking = {
   },
 
   async render() {
-    Bolao.App.content(`
-      <div class="section-title">
-        <h1>Ranking e premiação</h1>
-        <select id="rank-mode" style="width:250px">
-          <option value="general">Classificação geral</option>
-          <option value="preseason">Pré-temporada</option>
-          <option value="accumulated_regular">Temporada regular (Acumulado)</option>
-          <option value="accumulated_playoffs">Playoffs (Acumulado)</option>
-          <optgroup label="Rodadas - Temporada Regular">
-            ${Array.from({ length: 18 }, (_, i) => `<option value="regular_${i + 1}">Rodada ${i + 1}</option>`).join('')}
-          </optgroup>
-          <optgroup label="Rodadas - Playoffs">
-            ${['Wild Card', 'Divisional', 'Finais de Conferência', 'Super Bowl'].map((x, i) => `<option value="playoffs_${i + 1}">${x}</option>`).join('')}
-          </optgroup>
-        </select>
-      </div>
-      <div id="finance-summary" class="grid"></div>
-      <div class="card" id="ranking" style="margin-top:16px">Carregando...</div>
-      <div class="card" id="awards" style="margin-top:16px"></div>
-      <div class="card" id="round-details" style="margin-top:16px"></div>
-    `);
-    document.querySelector('#rank-mode').onchange = e => this.load(e.target.value);
-    await this.load('general');
-  },
+  Bolao.App.content(`
+    <div class="section-title">
+      <h1>Ranking e premiação</h1>
+      <select id="rank-mode" style="width:250px">
+        <option value="general">Classificação geral</option>
+        <option value="preseason">Pré-temporada</option>
+        <option value="accumulated_playoffs">Playoffs</option>
+      </select>
+    </div>
+    <div id="finance-summary" class="grid"></div>
+    <div class="card" id="ranking" style="margin-top:16px">Carregando...</div>
+    <div class="card" id="awards" style="margin-top:16px"></div>
+    <div class="card" id="round-details" style="margin-top:16px"></div>
+  `);
+
+  document.querySelector('#rank-mode').onchange = e => this.load(e.target.value);
+  await this.load('general');
+},
 
   async source() {
     const [us, ss, rs, ps] = await Promise.all([
