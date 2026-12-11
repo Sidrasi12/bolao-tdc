@@ -38,16 +38,18 @@ Bolao.Ranking = {
       : num.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   },
 
-  assignRankLabels(sortedRows) {
+  assignRankLabels(sortedRows, customTieFn = null) {
+    const isSame = customTieFn || (typeof Bolao.Finance?.same === 'function' ? Bolao.Finance.same : null);
+
     return sortedRows.map((row, index) => {
       let anchorIndex = index;
-      while (anchorIndex > 0 && typeof Bolao.Finance?.same === 'function' && Bolao.Finance.same(sortedRows[anchorIndex - 1], row)) {
+      while (anchorIndex > 0 && isSame && isSame(sortedRows[anchorIndex - 1], row)) {
         anchorIndex--;
       }
       const hasTie =
-        typeof Bolao.Finance?.same === 'function' &&
+        isSame &&
         anchorIndex + 1 < sortedRows.length &&
-        Bolao.Finance.same(sortedRows[anchorIndex + 1], row);
+        isSame(sortedRows[anchorIndex + 1], row);
       const posNumber = anchorIndex + 1;
       return {
         ...row,
@@ -75,25 +77,31 @@ Bolao.Ranking = {
   },
 
   async render() {
-  Bolao.App.content(`
-    <div class="section-title">
-      <h1>Ranking e premiação</h1>
-      <select id="rank-mode" style="width:250px">
-        <option value="general">Classificação geral</option>
-        <option value="preseason">Pré-temporada</option>
-        <option value="accumulated_playoffs">Playoffs</option>
-      </select>
-    </div>
-    <div id="finance-summary" class="grid"></div>
-    <div class="card" id="ranking" style="margin-top:16px">Carregando...</div>
-    <div class="card" id="awards" style="margin-top:16px"></div>
-    <div class="card" id="round-details" style="margin-top:16px"></div>
-  `);
+    Bolao.App.content(`
+      <div class="section-title">
+        <h1>Ranking e premiação</h1>
+        <select id="rank-mode" style="width:250px">
+          <option value="general">Classificação geral</option>
+          <option value="preseason">Pré-temporada</option>
+          <option value="accumulated_regular">Temporada regular (Acumulado)</option>
+          <option value="accumulated_playoffs">Playoffs (Acumulado)</option>
+          <optgroup label="Rodadas - Temporada Regular">
+            ${Array.from({ length: 18 }, (_, i) => `<option value="regular_${i + 1}">Rodada ${i + 1}</option>`).join('')}
+          </optgroup>
+          <optgroup label="Rodadas - Playoffs">
+            ${['Wild Card', 'Divisional', 'Finais de Conferência', 'Super Bowl'].map((x, i) => `<option value="playoffs_${i + 1}">${x}</option>`).join('')}
+          </optgroup>
+        </select>
+      </div>
+      <div id="finance-summary" class="grid"></div>
+      <div class="card" id="ranking" style="margin-top:16px">Carregando...</div>
+      <div class="card" id="awards" style="margin-top:16px"></div>
+      <div class="card" id="round-details" style="margin-top:16px"></div>
+    `);
+    document.querySelector('#rank-mode').onchange = e => this.load(e.target.value);
+    await this.load('general');
+  },
 
-  document.querySelector('#rank-mode').onchange = e => this.load(e.target.value);
-  await this.load('general');
-},
-  
   async source() {
     const [us, ss, rs, ps] = await Promise.all([
       Bolao.db.collection('users').get(),
@@ -135,6 +143,7 @@ Bolao.Ranking = {
       let acertos = 0;
       let erros = 0;
       let pontosCalculados = 0;
+      let algumOficial = false;
       const items = {};
 
       this.preseasonColumns.forEach(col => {
@@ -145,6 +154,7 @@ Bolao.Ranking = {
         const pts = acertou ? 5 : 0;
 
         if (temOficial) {
+          algumOficial = true;
           if (acertou) {
             acertos++;
             pontosCalculados += pts;
@@ -162,7 +172,12 @@ Bolao.Ranking = {
         };
       });
 
-      const total = Number(u.preseasonPoints ?? fromGroup?.points ?? pontosCalculados);
+      // Se houver itens oficiais no gabarito, usa os pontos calculados em tempo real;
+      // caso contrário, utiliza o valor salvo no usuário/grupo.
+      const total = algumOficial
+        ? pontosCalculados
+        : Number(u.preseasonPoints ?? fromGroup?.points ?? 0);
+
       return {
         uid: u.uid,
         name: u.name || u.email,
@@ -179,9 +194,12 @@ Bolao.Ranking = {
       };
     }));
 
+    const sorted = matrix.sort((a, b) => b.total - a.total || b.acertos - a.acertos || a.name.localeCompare(b.name));
+    const ranked = this.assignRankLabels(sorted, (a, b) => a.total === b.total && a.acertos === b.acertos);
+
     return {
       gabarito,
-      rows: matrix.sort((a, b) => b.total - a.total || b.acertos - a.acertos || a.name.localeCompare(b.name))
+      rows: ranked
     };
   },
 
@@ -466,9 +484,9 @@ Bolao.Ranking = {
               </thead>
               <tbody>
                 ${gabaritoRow}
-                ${rows.map((r, i) => `
+                ${rows.map(r => `
                   <tr class="${r.uid === myUid ? 'me' : ''}">
-                    <td class="rk-sticky-col rk-col-rank rank">${i + 1}</td>
+                    <td class="rk-sticky-col rk-col-rank rank">${r.rankLabel}</td>
                     <td class="rk-sticky-col-2 rk-col-player">${this.participantCell(r)}</td>
                     <td class="rk-col-total"><span class="rk-total-pill">${this.formatPts(r.total)}</span></td>
                     <td class="rk-stat-cell"><span style="color:#27ae60">${r.acertos}✓</span> / <span style="color:#e74c3c">${r.erros}✕</span></td>
@@ -554,14 +572,15 @@ Bolao.Ranking = {
 
       const financialSummary = users.map(u => {
         let prizeTotal = 0;
-        const finalMatch = finalAwards.find(x => x.name === (u.name || u.email));
+        const userName = u.name || u.email;
+        const finalMatch = finalAwards.find(x => x.name === userName);
         if (finalMatch) prizeTotal += finalMatch.amount;
 
-        const regMatch = regAwards.find(x => x.name === (u.name || u.email));
+        const regMatch = regAwards.find(x => x.name === userName);
         if (regMatch) prizeTotal += regMatch.amount;
 
         if (hasPlayoffPoints) {
-          const playMatch = playAwards.find(x => x.name === (u.name || u.email));
+          const playMatch = playAwards.find(x => x.name === userName);
           if (playMatch) prizeTotal += playMatch.amount;
         }
 
@@ -571,7 +590,7 @@ Bolao.Ranking = {
             const top = sorted[0].weekPoints;
             if (top > 0) {
               const winners = sorted.filter(s => s.weekPoints === top);
-              const isWinner = winners.some(s => s.uid === u.uid || s.name === (u.name || u.email));
+              const isWinner = winners.some(s => s.uid === u.uid || s.name === userName);
               if (isWinner && !res.id.includes('playoffs_4')) {
                 prizeTotal += (f.roundPrize / winners.length);
               }
@@ -580,7 +599,7 @@ Bolao.Ranking = {
         });
 
         const netBalance = prizeTotal - 100;
-        return { name: u.name || u.email, prizeTotal, netBalance };
+        return { name: userName, prizeTotal, netBalance };
       }).sort((a, b) => b.prizeTotal - a.prizeTotal);
 
       box.innerHTML = `
